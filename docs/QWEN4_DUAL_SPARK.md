@@ -1067,6 +1067,72 @@ Also save, per finding: the exact failing or succeeding command, the log excerpt
 which of the labels in [§0.3](#03-claim-labels-used-throughout) your result would move
 from measured-external/self-reported/inferred to verified.
 
+### 14.1 On-hardware verification record — 2026-12-11, `edgexpert-1ac1` (head) + `edgexpert-5ead` (worker)
+
+First run on real GB10 hardware (the §0–§12 record above was authored on macOS with no
+hardware). **Nothing in §14.1 has been launched** — these are on-hardware static/probe
+gates only; every perf/KV/acceptance cell stays deferred to a live TP=2 launch.
+
+Results-log row (perf columns deferred):
+
+| Date | Recipe | Image id / vLLM rev | Checkpoint rev | KV tokens | GPU GiB | c=1 tok/s | c=8 tok/s | TTFT ms | Accept % | MemAvailable floor | Change under test | Verdict |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| 2026-12-11 | qwen4-35b-a3b-nvfp4-cluster-nomod | `f9cd35f92936` / 0.35.0rc1.dev754+g17abfae3a.d20261210 | `ec22828e…c851` | deferred | deferred | deferred | deferred | deferred | deferred | 24 GiB idle head | pre-launch verification (P0/P1/P3) | passed |
+
+Environment (verified here): `NVIDIA GB10`, aarch64, Ubuntu 24.04; two Sparks
+`edgexpert-1ac1` (`169.254.170.148`, head) ↔ `edgexpert-5ead` (`169.254.163.17`, worker),
+CX7 RoCE on `enp1s0f0np0` with `roceP2p1s0f0,rocep1s0f0` Up. Fast CPU cores (3900 MHz
+Cortex-X925) are **5-9,15-19**, confirming the `--cpuset-cpus "5-9,15-19"` examples are
+correct for this firmware. Idle head `MemAvailable` ≈ 24–31 GiB.
+
+Gates run:
+
+| Check | Command | Result | Moves a label |
+| --- | --- | --- | --- |
+| P1 recipe suite | `./tests/test_recipes.sh` | **72 passed / 0 failed** (matches §12; the two macOS-only §12 failures do **not** reproduce on Ubuntu) | verified here |
+| P1 guardrail | `./tests/test_qwen4_dual_recipes.sh` | **97 passed / 0 failed** | verified here |
+| P1 dry-runs | both recipes `--config /dev/null -n 10.0.0.1,10.0.0.2 --dry-run` + `--solo` | correct shape; `--solo` refused with `requires cluster mode` | verified here |
+| Stale image | `docker image inspect vllm-node` | `55195ce30cd0`, **built 2026-09-23**, registry has `Qwen4Exp*` only, **no `Qwen4MoeForConditionalGeneration`** | verified here |
+| Fresh prebuilt | `docker pull eugr/spark-vllm:latest` | `f9cd35f92936`, **2026-12-10**, vLLM `0.35.0rc1.dev754+g17abfae3a.d20261210` | verified here |
+| Native Qwen4 arch | registry probe on fresh image | **`Qwen4MoeForConditionalGeneration` registered natively** | moves §3/§8 “needs mod” → **superseded** |
+| Native Qwen4 modules | `find_spec` on fresh image | `vllm.parser.qwen4`, `vllm.renderers.qwen4`, `vllm.reasoning.qwen4_engine_reasoning_parser`, `vllm.tool_parsers.qwen4_engine_tool_parser`, `vllm.config.engram` all present | verified here |
+| Recipe flags parse | `vllm serve __dummy__ <all recipe flags>` (GPU) | no argparse error; reaches HF model resolution → **every flag accepted**, incl. `--engram-config`, `--attention-config.indexer_kv_dtype`, `--tokenizer-mode/--reasoning-parser/--tool-call-parser qwen4`, Qwen4 MTP `--speculative-config` | moves §10 “upstream-only, depends on nightly” → **verified present on Dec-10** |
+| `mods/qwen4` applies? | `git apply --check` on both images | **does NOT apply** to Sept *or* Dec-10 (redundant once upstream merged it) | §7 **A4 confirmed** |
+| Checkpoint gating | HF API `…/Qwen4-35B-A3B-NVFP4` | `private=false gated=false`, `arch=[Qwen4MoeForConditionalGeneration]`, 32 files / **32.0 GiB** → no HF token needed | verified here |
+
+Two launch blockers found and mitigated (neither required touching the running service):
+
+1. **Stale shipped `vllm-node`.** The locally-present regular image predates Qwen4 and
+   fails to resolve the checkpoint. Mitigation: use the current prebuilt
+   `eugr/spark-vllm:latest` (2026-12-10), which serves Qwen4 natively.
+2. **`mods/qwen4` is obsolete *and* launch-fatal on the current image.** `run.sh` does
+   `git apply --check` → `exit 1` when the (now-redundant) patch does not match;
+   `launch-cluster.sh` turns a failing mod into `cleanup; return 1`, and both the Qwen4
+   and the co-located service use the default container name **`vllm_node`**, which
+   `launch-cluster.sh` `docker stop`s on head+workers. Running the committed recipe as-is
+   would therefore stop the live service, fail at the mod, and leave nothing running.
+   Mitigation: a **mod-free** recipe variant `recipes/qwen4-35b-a3b-nvfp4-cluster-nomod.yaml`
+   (`mods: []`) — dry-run confirms no `--apply-mod`, `--tensor-parallel-size 2` intact.
+
+Operational constraint that shapes every launch: **this cluster is self-hosted** — the
+`vllm_node`/`vllm-node-b12x` container serving `nvidia/Qwen3.8-Flash-Next-FP4-Local`
+(TP=2, both nodes) is the model backing the agent doing this work. Any cutover must be
+run from a plain shell, not through the agent, and Qwen3.8 is restored with
+`./run-recipe.sh qwen3.8-flash-next-nvfp4-cluster --ray --earlyoom --nccl-debug INFO`.
+
+Pre-staged for the operator (additive, non-destructive): `.env` (pinned
+`CLUSTER_NODES`/`ETH_IF`/`IB_IF`/`COPY_HOSTS` to defeat the §2 two-node autodiscovery
+misread) and the no-mod recipe variant above. `./run-recipe.sh
+qwen4-35b-a3b-nvfp4-cluster-nomod --download-only` populates the 32 GiB checkpoint on
+both nodes.
+
+**Still unverified (needs a live launch, per §13 P4–P6):** engine-ready without a
+worker-rank exit; KV token count; `NET/IB` on all rails; both-GPU weight residency;
+MTP acceptance; tok/s; and the §8#1 NVFP4-KV-on-SM121 probe (`--kv-cache-dtype nvfp4`).
+`mods/qwen4`'s `parallel_state.py` engram/cudagraph wiring is now only exercised if the
+native `vllm.config.engram` path is equivalent — if `--engram-config '{"disk_offload":
+true}'` fails at startup, drop it and re-measure (host-RAM n-gram table, ~20 GiB/node).
+
 ---
 
 ## 15. Sources
