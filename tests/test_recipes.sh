@@ -1593,6 +1593,43 @@ test_extra_args_cluster_mode() {
     fi
 }
 
+# Test: --cpuset-cpus reaches launch-cluster.sh only when it was requested
+test_launch_cmd_cpuset_passthrough() {
+    log_test "Launch command includes --cpuset-cpus"
+
+    recipe_name=$(find_solo_recipe)
+    if [[ -z "$recipe_name" ]]; then
+        log_skip "No solo-capable recipes found"
+        return
+    fi
+
+    output=$("$PROJECT_DIR/run-recipe.py" "$recipe_name" --dry-run --solo \
+        --cpuset-cpus "5-9,15-19" 2>&1)
+    launch_cmd=$(extract_launch_cmd "$output")
+
+    if python3 -c '
+import shlex, sys
+args = shlex.split(sys.argv[1])
+sys.exit(not ("--cpuset-cpus" in args
+              and args[args.index("--cpuset-cpus") + 1] == "5-9,15-19"))
+' "$launch_cmd" 2>/dev/null; then
+        log_pass "Launch command includes --cpuset-cpus 5-9,15-19"
+    else
+        log_fail "--cpuset-cpus not found in launch command"
+        log_verbose "Launch cmd: $launch_cmd"
+    fi
+
+    log_test "Launch command omits --cpuset-cpus by default"
+    output=$("$PROJECT_DIR/run-recipe.py" "$recipe_name" --dry-run --solo 2>&1)
+    launch_cmd=$(extract_launch_cmd "$output")
+    if echo "$launch_cmd" | grep -qF -- "--cpuset-cpus"; then
+        log_fail "--cpuset-cpus appears without being requested"
+        log_verbose "Launch cmd: $launch_cmd"
+    else
+        log_pass "No --cpuset-cpus in the default launch command"
+    fi
+}
+
 # Run all tests
 main() {
     echo "=============================================="
@@ -1647,6 +1684,7 @@ main() {
     test_launch_cmd_keep_entrypoint_passthrough
     test_launch_cmd_earlyoom_passthrough
     test_launch_cmd_earlyoom_rejects_keep_entrypoint
+    test_launch_cmd_cpuset_passthrough
     echo ""
     
     # README documentation verification tests
@@ -1665,6 +1703,12 @@ main() {
     verify_cluster_args "qwen3.8-flash-next-nvfp4-cluster" \
         "$QWEN38_FLASH_NEXT_CLUSTER_TP" \
         "${QWEN38_FLASH_NEXT_CLUSTER_ARGS[@]}"
+    verify_cluster_args "qwen4-35b-a3b-nvfp4-cluster" \
+        "$QWEN4_NVFP4_CLUSTER_TP" \
+        "${QWEN4_NVFP4_CLUSTER_ARGS[@]}"
+    verify_cluster_args "qwen4-35b-a3b-hybrid-cluster" \
+        "$QWEN4_HYBRID_CLUSTER_TP" \
+        "${QWEN4_HYBRID_CLUSTER_ARGS[@]}"
     echo ""
     
     # launch-cluster.sh tests

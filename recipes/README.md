@@ -85,6 +85,43 @@ length, eight concurrent sequences, and GPU memory utilization of `0.8`.
 Run one recipe at a time. Omit `--setup` when the image and model are already
 available, or use `--dry-run` instead to inspect the generated command.
 
+### Qwen4 on Two DGX Sparks
+
+These recipes need two Sparks cabled over ConnectX-7
+([docs/NETWORKING.md](../docs/NETWORKING.md)) and use the standard `vllm-node` image
+with `mods/qwen4`:
+
+- [Qwen4-35B-A3B NVFP4 (Cluster)](qwen4-35b-a3b-nvfp4-cluster.yaml):
+  `local-inference-lab/Qwen4-35B-A3B-NVFP4`, the checkpoint `mods/qwen4` is verified
+  against.
+- [Qwen4-35B-A3B Hybrid NVFP4+FP8 (Cluster)](qwen4-35b-a3b-hybrid-cluster.yaml):
+  `ChironCourseworks/Qwen4-35B-A3B-GB10Hybrid`, the measured quality-versus-speed
+  Pareto point.
+
+Both launch tensor parallel across the two nodes (TP=2), serve a 262 144-token
+context with sixteen concurrent sequences, and pin an explicit 8192-token prefill
+budget, FP8 KV cache, a disk-offloaded n-gram table, and MTP with two speculative
+tokens, shared indexer metadata, and a quantized draft head.
+
+```bash
+./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster --setup --earlyoom
+./run-recipe.sh qwen4-35b-a3b-hybrid-cluster --setup --earlyoom
+```
+
+Both are `cluster_only`, so `--solo` is refused. To inspect the generated command
+without a cluster, use synthetic nodes and no local configuration:
+
+```bash
+./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster --dry-run --config /dev/null -n 10.0.0.1,10.0.0.2
+```
+
+Autodiscovery can misread a two-Spark pair, because two cables between two hosts look
+like a larger mesh; pass both `--eth-if` and `--ib-if` when `--discover` reports the
+wrong node count. [docs/QWEN4_DUAL_SPARK.md](../docs/QWEN4_DUAL_SPARK.md) carries the
+measured evidence, the ranked optimization ladder (including `--cpuset-cpus` fast-core
+pinning), the gated experiments, and the quality gate to run before promoting a
+community-quantized checkpoint.
+
 ## Cluster Node Discovery
 
 Autodiscovery is the default way to configure cluster nodes:
@@ -176,6 +213,7 @@ description: What this recipe does
 model: org/model-name              # HuggingFace model ID for --setup downloads
 pull_image: false                 # Pull an upstream image; copy to workers instead of building
 cluster_only: false                # Set to true if model requires cluster mode
+cpuset_cpus: "5-9,15-19"           # Pin containers to these CPU cores (optional)
 build_args:                        # Extra args for build-and-copy.sh
   - --exp-mxfp4                    # e.g., for MXFP4 Dockerfile
 mods:
@@ -277,6 +315,7 @@ Launch options:
   --mem-swap-limit-gb N       Memory+swap limit in GB (only with --non-privileged)
   --pids-limit N              Process limit (only with --non-privileged)
   --shm-size-gb N             Shared memory size in GB (only with --non-privileged)
+  --cpuset-cpus CPUS          Restrict containers to CPU cores (e.g. "5-9,15-19")
 
 Extra vLLM arguments:
   -- ARGS...                  Pass additional arguments directly to vLLM
@@ -291,6 +330,18 @@ Other:
 ```bash
 ./run-recipe.sh minimax-m2-awq --solo \
   --earlyoom --earlyoom-args "-M 786432,196608 -s 100 -r 120"
+```
+
+`--cpuset-cpus` restricts every container to the listed CPU IDs or ranges, which
+matters on Spark for models small enough to leave the engine thread CPU-bound. It
+accepts a Docker-style list such as `5-9,15-19`, defaults to all cores, and can also
+come from a recipe's `cpuset_cpus` field or `VLLM_SPARK_CPUSET_CPUS`; the command line
+wins over both. Check your own topology with `lscpu -e` before pinning, since the fast
+core IDs differ between GB10 firmware images. Malformed values are rejected before any
+container is created.
+
+```bash
+./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster --cpuset-cpus "5-9,15-19"
 ```
 
 `--apply-vllm-pr` is a launch option, including when combined with `--setup`.

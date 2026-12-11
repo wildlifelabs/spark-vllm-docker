@@ -135,6 +135,7 @@ For recipe or runner changes, run the CI-equivalent checks:
 
 ```bash
 ./tests/test_recipes.sh -v
+./tests/test_qwen4_dual_recipes.sh
 ./tests/test_launch_cluster_image_sync.sh
 ./tests/test_launch_cluster_vllm_pr.sh
 ./tests/test_launch_cluster_earlyoom.sh

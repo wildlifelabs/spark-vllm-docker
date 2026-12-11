@@ -106,6 +106,15 @@ Do not pass `-n`, `--nodes`, or literal node IPs during the normal workflow.
 Manual node lists are a fallback only when the user explicitly requests them or
 the topology cannot be discovered correctly. Do not infer or invent addresses.
 
+A pair of Sparks is the topology most likely to be misread, because discovery counts
+active CX7 ports and two cables between two hosts can look like a larger mesh. If
+`--discover` reports the wrong node count, keep the saved `.env` intact and pass both
+`--eth-if IFACE` and `--ib-if IFACE`, which short-circuits interface detection,
+together with an explicit `-n HEAD_IP,WORKER_IP` for that run. Validate the link with
+the `ib_write_bw` procedure in [NETWORKING.md](NETWORKING.md) before blaming a recipe
+for a slow cluster: NCCL silently falls back to TCP when the RDMA devices are not
+visible in the container, and the symptom is a slow run rather than an error.
+
 An explicitly selected `--config PATH` is also acceptable when the user already
 has a configuration file for the target cluster. Do not overwrite an existing
 `.env`. `.env.example` documents the public fields. Real configuration files may
@@ -134,6 +143,19 @@ If the user selected a non-default configuration file:
   --config PATH_TO_ENV \
   --dry-run
 ```
+
+For a cluster-only recipe on a pair that is not configured yet, preview with synthetic
+nodes and no local configuration so the preview cannot start interactive discovery:
+
+```bash
+./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster \
+  --dry-run --config /dev/null -n 10.0.0.1,10.0.0.2
+```
+
+Such a recipe must show `Cluster only: Yes`, two nodes, `Solo mode: False`, and
+`--tensor-parallel-size 2`; the same recipe with `--solo` must be refused. See
+[QWEN4_DUAL_SPARK.md](QWEN4_DUAL_SPARK.md) for what that command line is supposed to
+contain and why.
 
 Review the discovered node count and the generated vLLM command, image, mods,
 mode, tensor/pipeline parallelism, model length, memory settings, port, and extra

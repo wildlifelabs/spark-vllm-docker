@@ -88,3 +88,25 @@ QWEN38_FLASH_NEXT_CLUSTER_TP="2"
 QWEN38_FLASH_NEXT_CLUSTER_ARGS=(
     "--additional-config '{\"ple_table_memory\":\"device\"}'"
 )
+
+# Qwen4 dual-Spark cluster recipes: both pin TP=2, the qwen4 tokenizers/parsers,
+# an explicit prefill token budget, and MTP with a quantized draft head.
+# recipes/README.md: Qwen4 on Two DGX Sparks; docs/QWEN4_DUAL_SPARK.md
+QWEN4_NVFP4_CLUSTER_TP="2"
+QWEN4_NVFP4_CLUSTER_ARGS=(
+    "--tokenizer-mode qwen4"
+    "--reasoning-parser qwen4"
+    "--tool-call-parser qwen4"
+    "--max-num-batched-tokens 8192"
+    "--kv-cache-dtype fp8"
+    "--engram-config '{\"disk_offload\": true}'"
+    "--speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":2,\"index_share_for_mtp_iteration\":true,\"draft_lm_head_quantization\":\"nvfp4\"}'"
+)
+
+QWEN4_HYBRID_CLUSTER_TP="2"
+QWEN4_HYBRID_CLUSTER_ARGS=(
+    "--tokenizer-mode qwen4"
+    "--max-num-batched-tokens 8192"
+    "--kv-cache-dtype fp8"
+    "--speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":2,\"index_share_for_mtp_iteration\":true,\"draft_lm_head_quantization\":\"nvfp4\"}'"
+)

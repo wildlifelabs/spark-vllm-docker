@@ -1,0 +1,84 @@
+# Recipe: Qwen4-35B-A3B NVFP4 (dual-node cluster)
+#
+# Two DGX Sparks, tensor parallel (TP=2) over the ConnectX-7 link, on the
+# standard vllm-node image with the Qwen4 runtime mod. Throughput-oriented:
+# MTP speculative decoding with a quantized draft head, an explicit prefill
+# token budget, disk-offloaded n-gram (engram) table, and the RoCE allreduce
+# path used by the other dual-Spark recipes in this repository.
+#
+# Evidence for every choice, the ranked optimization ladder, the gated
+# experiments, and the verification protocol: docs/QWEN4_DUAL_SPARK.md
+#
+# Two Sparks must already be cabled and reachable (docs/NETWORKING.md).
+#
+#   First run:  ./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster --setup --earlyoom
+#   Later runs: ./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster --earlyoom
+#   Inspect:    ./run-recipe.sh qwen4-35b-a3b-nvfp4-cluster \
+#                 --config /dev/null -n 10.0.0.1,10.0.0.2 --dry-run
+#
+# Do not add --distributed-executor-backend, --nnodes, --node-rank,
+# --master-addr, --master-port or --headless: launch-cluster.sh supplies them.
+
+recipe_version: "1"
+name: Qwen4-35B-A3B NVFP4 (Cluster)
+description: vLLM serving local-inference-lab/Qwen4-35B-A3B-NVFP4 on two DGX Sparks with TP=2, MTP, and RoCE allreduce
+
+model: local-inference-lab/Qwen4-35B-A3B-NVFP4
+container: vllm-node
+
+cluster_only: true
+
+mods:
+  - mods/qwen4
+
+defaults:
+  port: 8000
+  host: "0.0.0.0"
+  tensor_parallel: 2
+  max_model_len: 262144
+  max_num_seqs: 16
+  # GB10 reports no NVML memory total, so vLLM would otherwise fall back to a
+  # 2048-token chunk budget and leave prefill throughput on the table.
+  max_num_batched_tokens: 8192
+  # 2 drafts beat 3 for aggregate rate; 3 is marginally better for one stream.
+  num_speculative_tokens: 2
+  # "nvfp4" is the format the model is trained for and roughly doubles the KV
+  # pool, but needs QSA NVFP4 kernels for SM121. Probe before switching:
+  # docs/QWEN4_DUAL_SPARK.md, "Gated experiments".
+  kv_cache_dtype: fp8
+  # Unified memory: the host still needs room for the engine and the OS.
+  gpu_memory_utilization: 0.75
+
+env:
+  # mods/qwen4 registers the Python-frontend engine adapters; verified with 0.
+  VLLM_USE_RUST_FRONTEND: "0"
+  # First start after a download JIT-compiles kernels and can exceed 600 s.
+  VLLM_ENGINE_READY_TIMEOUT_S: "1800"
+  # Cross-node allreduce off the NCCL path for small payloads (dual-Spark).
+  VLLM_ENABLE_ROCE_ALLREDUCE: "1"
+  VLLM_ROCE_ALLREDUCE_MAX_SIZE: "2MB"
+  NCCL_BUFFSIZE: "1048576"
+  NCCL_MAX_CTAS: "8"
+
+command: |
+  vllm serve local-inference-lab/Qwen4-35B-A3B-NVFP4 \
+    --host {host} \
+    --port {port} \
+    --tensor-parallel-size {tensor_parallel} \
+    --trust-remote-code \
+    --tokenizer-mode qwen4 \
+    --reasoning-parser qwen4 \
+    --tool-call-parser qwen4 \
+    --enable-auto-tool-choice \
+    --enable-prefix-caching \
+    --enable-chunked-prefill \
+    --max-model-len {max_model_len} \
+    --max-num-seqs {max_num_seqs} \
+    --max-num-batched-tokens {max_num_batched_tokens} \
+    --kv-cache-dtype {kv_cache_dtype} \
+    --attention-config.indexer_kv_dtype fp8 \
+    --engram-config '{{"disk_offload": true}}' \
+    --no-enable-flashinfer-autotune \
+    --compilation-config '{{"cudagraph_mode":"FULL_AND_PIECEWISE"}}' \
+    --speculative-config '{{"method":"mtp","num_speculative_tokens":{num_speculative_tokens},"index_share_for_mtp_iteration":true,"draft_lm_head_quantization":"nvfp4"}}' \
+    --gpu-memory-utilization {gpu_memory_utilization}

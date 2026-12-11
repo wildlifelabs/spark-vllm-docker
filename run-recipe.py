@@ -69,6 +69,7 @@ RECIPE YAML SCHEMA:
     build_args: list[str]  # Optional: Args for build-and-copy.sh
     cluster_only: bool     # Optional: Require cluster mode (default: false)
     solo_only: bool        # Optional: Require solo mode (default: false)
+    cpuset_cpus: str       # Optional: Pin containers to CPU cores (e.g. '5-9,15-19')
 
 RECIPE VERSION HISTORY:
     Version 1 (default): Initial schema with all fields above supported.
@@ -196,6 +197,8 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
         build_args (list[str], optional): Extra args for build-and-copy.sh (e.g., ['-f', 'Dockerfile.mxfp4'])
         cluster_only (bool, optional): If True, recipe cannot run in solo mode
         solo_only (bool, optional): If True, recipe cannot run in cluster mode
+        cpuset_cpus (str, optional): CPU cores to pin containers to (e.g. '5-9,15-19');
+            the --cpuset-cpus command line option overrides it
 
     Args:
         recipe_path: Path object pointing to YAML file or just recipe name
@@ -244,6 +247,7 @@ def load_recipe(recipe_path: Path) -> dict[str, Any]:
     recipe.setdefault("env", {})
     recipe.setdefault("cluster_only", False)
     recipe.setdefault("solo_only", False)
+    recipe.setdefault("cpuset_cpus", None)
     recipe.setdefault("pull_image", False)
 
     # Validate recipe version compatibility
@@ -963,6 +967,12 @@ Examples:
         help="Arguments passed to earlyoom (default: '-M 524288,102400 -s 100 -r 60')",
     )
     launch_group.add_argument(
+        "--cpuset-cpus",
+        dest="cpuset_cpus",
+        metavar="CPUS",
+        help="Restrict containers to CPU cores (e.g. '5-9,15-19'); overrides a recipe's cpuset_cpus",
+    )
+    launch_group.add_argument(
         "--non-privileged",
         action="store_true",
         dest="non_privileged",
@@ -1481,6 +1491,9 @@ Examples:
             cmd_parts.append("--earlyoom")
         if args.earlyoom_args:
             cmd_parts.extend(["--earlyoom-args", args.earlyoom_args])
+        cpuset_cpus = args.cpuset_cpus or recipe.get("cpuset_cpus")
+        if cpuset_cpus:
+            cmd_parts.extend(["--cpuset-cpus", str(cpuset_cpus)])
         if args.non_privileged:
             cmd_parts.append("--non-privileged")
         if args.mem_limit_gb:
@@ -1575,6 +1588,9 @@ Examples:
             cmd.append("--earlyoom")
         if args.earlyoom_args:
             cmd.extend(["--earlyoom-args", args.earlyoom_args])
+        cpuset_cpus = args.cpuset_cpus or recipe.get("cpuset_cpus")
+        if cpuset_cpus:
+            cmd.extend(["--cpuset-cpus", str(cpuset_cpus)])
         if args.non_privileged:
             cmd.append("--non-privileged")
         if args.mem_limit_gb:

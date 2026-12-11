@@ -118,6 +118,12 @@ cd spark-vllm-docker
 ./run-recipe.sh recipes/deepseek-v4-flash-vision-exp.yaml --setup
 ```
 
+For Qwen4-35B-A3B on exactly two Sparks, use
+[qwen4-35b-a3b-nvfp4-cluster](recipes/qwen4-35b-a3b-nvfp4-cluster.yaml) instead, or its
+mixed-precision sibling `qwen4-35b-a3b-hybrid-cluster`. Both are cluster-only and
+tensor-parallel across the pair; [docs/QWEN4_DUAL_SPARK.md](docs/QWEN4_DUAL_SPARK.md)
+covers the two-node checks, the measured optimization ladder, and the quality gate.
+
 ## QUICK START (USING LAUNCHER)
 
 These examples show image preparation, model download, and `launch-cluster.sh`
@@ -341,6 +347,22 @@ container's low-memory monitor. See [Launching the Cluster](#2-launching-the-clu
 for additional launcher options.
 
 ## CHANGELOG
+
+### 2026-12-11
+
+Added dual-Spark Qwen4 recipes:
+[qwen4-35b-a3b-nvfp4-cluster](recipes/qwen4-35b-a3b-nvfp4-cluster.yaml) and
+[qwen4-35b-a3b-hybrid-cluster](recipes/qwen4-35b-a3b-hybrid-cluster.yaml). Both run
+tensor parallel 2 over the ConnectX-7 link with the Qwen4 runtime mod, MTP
+speculative decoding with a quantized draft head, an explicit 8192-token prefill
+budget, FP8 KV cache, and a disk-offloaded n-gram table.
+[docs/QWEN4_DUAL_SPARK.md](docs/QWEN4_DUAL_SPARK.md) records the measured evidence,
+the ranked optimization ladder, the gated experiments, and the verification protocol.
+
+`launch-cluster.sh` and `run-recipe.sh` gained `--cpuset-cpus CPUS` to pin every
+container to specific CPU cores, the standard recipe format gained an optional
+`cpuset_cpus` field, and `VLLM_SPARK_CPUSET_CPUS` sets the default. Containers keep
+using all cores when none of them is set.
 
 ### 2026-12-04
 

@@ -54,6 +54,7 @@ MEM_LIMIT_GB="110"
 MEM_SWAP_LIMIT_GB=""
 PIDS_LIMIT="4096"
 SHM_SIZE_GB="64"
+CPUSET_CPUS="${VLLM_SPARK_CPUSET_CPUS:-}"
 NOFILE_LIMIT="${VLLM_SPARK_NOFILE_LIMIT:-1048576}"
 PORT_MAPPINGS=()
 VOLUME_MAPPINGS=()
@@ -93,6 +94,7 @@ usage() {
     echo "  --mem-swap-limit-gb Memory+swap limit in GB (default: mem-limit + 10, only with --non-privileged)"
     echo "  --pids-limit    Process limit (default: 4096, only with --non-privileged)"
     echo "  --shm-size-gb   Shared memory size in GB (default: 64, only with --non-privileged)"
+    echo "  --cpuset-cpus   Restrict containers to CPU cores (e.g. '5-9,15-19'). Default: all cores"
     echo "  --config        Path to .env configuration file (default: .env in script directory)
   --setup/--discover  Force autodiscovery and save configuration (even if .env exists)"
     echo "  action          start | stop | status | exec (Default: start). Not compatible with --launch-script."
@@ -242,6 +244,8 @@ while [[ "$#" -gt 0 ]]; do
         --mem-swap-limit-gb) MEM_SWAP_LIMIT_GB="$2"; shift ;;
         --pids-limit) PIDS_LIMIT="$2"; shift ;;
         --shm-size-gb) SHM_SIZE_GB="$2"; shift ;;
+        --cpuset-cpus) CPUSET_CPUS="$2"; shift ;;
+        --cpuset-cpus=*) CPUSET_CPUS="${1#*=}" ;;
         -d) DAEMON_MODE="true" ;;
         -h|--help) usage ;;
         --config) CONFIG_FILE="$2"; shift ;;
@@ -1555,6 +1559,16 @@ start_cluster() {
     fi
 
     local docker_args_common="--gpus all -d --rm $docker_network_args --name $CONTAINER_NAME $docker_entrypoint_args $DOCKER_ARGS"
+    if [[ -n "$CPUSET_CPUS" ]]; then
+        if [[ ! "$CPUSET_CPUS" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]]; then
+            echo "Error: --cpuset-cpus expects a comma-separated list of CPU IDs or ranges (e.g. '5-9,15-19')."
+            exit 1
+        fi
+        # Small MoE models leave the engine thread CPU-bound, so pinning both the
+        # head and every worker to the fast cores is a measured throughput lever.
+        echo "Pinning containers to CPU cores: $CPUSET_CPUS"
+        docker_args_common="$docker_args_common --cpuset-cpus $CPUSET_CPUS"
+    fi
     local docker_caps_args=""
     local docker_resource_args=""
 
