@@ -23,5 +23,8 @@ qwen3.8-27b-nvfp4-dflash2: ## RUN
 qwen3.8-flash-next-nvfp4: ## RUN
 	./run-recipe.sh recipes/qwen3.8-flash-next-nvfp4-cluster.yaml --earlyoom
 
-qwen4-35b-a3b-nvfp4-cluster: ## RUN Qwen4 dual-Spark TP=2 from the 5ead head (no-mod variant; mods/qwen4 is obsolete on the current vllm-node)
+qwen4-35b-a3b-nvfp4-cluster: ## RUN Qwen4 dual-Spark TP=2 from the 5ead head (standard recipe; ships mods/qwen4)
+	./run-recipe.sh recipes/qwen4-35b-a3b-nvfp4-cluster.yaml --earlyoom
+
+qwen4-35b-a3b-nvfp4-cluster-nomod: ## RUN Qwen4 dual-Spark TP=2 from the 5ead head (no mods; works on the current native vllm-node)
 	./run-recipe.sh recipes/qwen4-35b-a3b-nvfp4-cluster-nomod.yaml --earlyoom
